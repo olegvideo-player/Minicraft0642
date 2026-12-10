@@ -244,6 +244,8 @@ function resize() { canvas.width = window.innerWidth; canvas.height = window.inn
 window.addEventListener('resize', resize); resize();
 
 var BLOCKS = {
+  snow: { name: 'Снег', top: '#ffffff', side: '#e8f4f8', bottom: '#d0e6f0', solid: true },
+  cactus: { name: 'Кактус', top: '#2e7d32', side: '#1b5e20', bottom: '#1b5e20', solid: true },
   hand:        { name: 'Рука',      top: '#FFCC99', side: '#E0AC69', bottom: '#C68642', isItem: true },
   sword:       { name: 'Алм.Меч',   top: '#4DD0E1', side: '#00ACC1', bottom: '#8D6E63', isItem: true },
   stone_sword: { name: 'Кам.Меч',   top: '#B0BEC5', side: '#78909C', bottom: '#5D4037', isItem: true },
@@ -408,6 +410,8 @@ function startContinue() {
 }
 
 function createNewWorld() {
+  var rawSeed = (document.getElementById('world-seed-input') ? document.getElementById('world-seed-input').value : '').replace(/[^0-9]/g, '');
+  window.currentWorldSeed = rawSeed ? parseInt(rawSeed, 10) : Math.floor(100000 + Math.random() * 900000);
   currentWorldId = 'world_' + Date.now(); worldName = document.getElementById('world-name-input').value.trim() || 'Новый мир';
   gameMode = selectedGameMode; playerHP = 20; playerFood = 20; chestInv = {}; spawnPoint = { x: 0.5, y: 5.5, z: 0.5 };
   if (gameMode === 'survival') {
@@ -422,24 +426,189 @@ function updateFlyUI() { document.getElementById('fly-controls').classList.toggl
 function spawnMobs(radius) {
   mobs = []; var types = ['chicken', 'pig', 'sheep'], count = Math.max(6, Math.floor(radius / 2));
   for (var i = 0; i < count; i++) mobs.push({ type: types[i % 3], x: Math.floor((Math.random() - 0.5) * radius) + 0.5, y: 6, z: Math.floor((Math.random() - 0.5) * radius) + 0.5, vy: 0, yaw: Math.random() * 6.28, timer: Math.random() * 100, walkPhase: Math.random() * 6, hurt: 0, hp: 3 });
-}function placeTree(tx, ty, tz) {
-for (var h = 1; h <= 3; h++) setBlock(tx, ty + h, tz, 'wood');
-for (var lx = tx - 1; lx <= tx + 1; lx++) for (var lz = tz - 1; lz <= tz + 1; lz++) setBlock(lx, ty + 4, lz, 'leaves');
-setBlock(tx, ty + 5, tz, 'leaves');
+}function makeSeededRng(seedVal) {
+  var s = (Number(seedVal) || 642) % 2147483647;
+  if (s <= 0) s += 2147483646;
+  return function() {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
 }
+function placeTree(tx, ty, tz, isSpruce) {
+  var hMax = isSpruce ? 4 : 3;
+  for (var h = 1; h <= hMax; h++) setBlock(tx, ty + h, tz, 'wood');
+  if (isSpruce) {
+    for (var lx = tx - 1; lx <= tx + 1; lx++) for (var lz = tz - 1; lz <= tz + 1; lz++) {
+      if (lx !== tx || lz !== tz) setBlock(lx, ty + 3, lz, 'leaves');
+    }
+    setBlock(tx - 1, ty + 4, tz, 'leaves'); setBlock(tx + 1, ty + 4, tz, 'leaves');
+    setBlock(tx, ty + 4, tz - 1, 'leaves'); setBlock(tx, ty + 4, tz + 1, 'leaves');
+    setBlock(tx, ty + 5, tz, 'leaves');
+  } else {
+    for (var lx2 = tx - 1; lx2 <= tx + 1; lx2++) for (var lz2 = tz - 1; lz2 <= tz + 1; lz2++) setBlock(lx2, ty + 4, lz2, 'leaves');
+    setBlock(tx, ty + 5, tz, 'leaves');
+  }
+}
+function placeCactus(cx, cy, cz, rng) {
+  var ch = rng() < 0.5 ? 2 : 3;
+  for (var h = 1; h <= ch; h++) setBlock(cx, cy + h, cz, 'cactus');
+}   window.currentDimension = 'overworld';
+
+function getBiomeAt(x, z, seedPhase) {
+  var temp = Math.sin((x + seedPhase * 13) * 0.08) + Math.cos((z - seedPhase * 7) * 0.08);
+  if (temp > 0.65) return 'desert';
+  if (temp < -0.65) return 'snow';
+  return 'forest';
+}
+function placeNetherPillar(nx, ny, nz, rng) {
+  var ph = rng() < 0.5 ? 3 : 4;
+  for (var h = 1; h <= ph; h++) setBlock(nx, ny + h, nz, 'netherrack');
+  setBlock(nx, ny + ph + 1, nz, 'glowstone');
+}
+function placeEndTower(ex, ey, ez, rng) {
+  var th = 4 + Math.floor(rng() * 3);
+  for (var h = 1; h <= th; h++) setBlock(ex, ey + h, ez, 'obsidian');
+  setBlock(ex, ey + th + 1, ez, 'purpur');
+}
+function placeHeavenTree(hx, hy, hz) {
+  for (var h = 1; h <= 4; h++) setBlock(hx, hy + h, hz, 'goldwood');
+  for (var lx = hx - 1; lx <= hx + 1; lx++) {
+    for (var lz = hz - 1; lz <= hz + 1; lz++) {
+      if (lx !== hx || lz !== hz) setBlock(lx, hy + 4, lz, 'aether_leaves');
+    }
+  }
+  setBlock(hx, hy + 5, hz, 'aether_leaves');
+}
+function buildPortalFrame(px, py, pz, frameBlock, coreBlock) {
+  for (var dx = -1; dx <= 2; dx++) {
+    setBlock(px + dx, py, pz, frameBlock);
+    setBlock(px + dx, py + 4, pz, frameBlock);
+  }
+  for (var dy = 1; dy <= 3; dy++) {
+    setBlock(px - 1, py + dy, pz, frameBlock);
+    setBlock(px + 2, py + dy, pz, frameBlock);
+    setBlock(px,     py + dy, pz, coreBlock);
+    setBlock(px + 1, py + dy, pz, coreBlock);
+  }
+}
+function ensureDimensionBlocks() {
+  if (typeof BLOCKS === 'undefined') return;
+  BLOCKS.netherrack    = { name: 'Адский камень', top: '#7f1d1d', side: '#5c1414', bottom: '#450a0a', solid: true };
+  BLOCKS.soulsand      = { name: 'Песок душ',     top: '#4a3728', side: '#3b2b1e', bottom: '#2b1e14', solid: true };
+  BLOCKS.glowstone     = { name: 'Светокамень',   top: '#fde047', side: '#eab308', bottom: '#ca8a04', solid: true };
+  BLOCKS.endstone      = { name: 'Эндерняк',      top: '#fef08a', side: '#e5d470', bottom: '#cbb858', solid: true };
+  BLOCKS.obsidian      = { name: 'Обсидиан',      top: '#1e1b4b', side: '#0f0d26', bottom: '#090818', solid: true };
+  BLOCKS.purpur        = { name: 'Пурпур',        top: '#c084fc', side: '#9333ea', bottom: '#7e22ce', solid: true };
+  BLOCKS.aether_grass  = { name: 'Райский дёрн',  top: '#67e8f9', side: '#bae6fd', bottom: '#e0f2fe', solid: true };
+  BLOCKS.cloud         = { name: 'Облако',        top: '#ffffff', side: '#f1f5f9', bottom: '#e2e8f0', solid: true };
+  BLOCKS.goldwood      = { name: 'Золотой ствол', top: '#fbbf24', side: '#d97706', bottom: '#b45309', solid: true };
+  BLOCKS.aether_leaves = { name: 'Райская листва',top: '#fef08a', side: '#fde047', bottom: '#facc15', solid: true };
+  BLOCKS.portal_nether = { name: 'Портал: Ад',    top: '#a855f7', side: '#7e22ce', bottom: '#6b21a8', solid: false };
+  BLOCKS.portal_end    = { name: 'Портал: Край',  top: '#10b981', side: '#047857', bottom: '#065f46', solid: false };
+  BLOCKS.portal_heaven = { name: 'Портал: Рай',   top: '#38bdf8', side: '#0284c7', bottom: '#0369a1', solid: false };
+  BLOCKS.portal_home   = { name: 'Портал: Домой', top: '#f472b6', side: '#db2777', bottom: '#be185d', solid: false };
+}
+window.enterDimension = function(dim) {
+  window.currentDimension = dim || 'overworld';
+  var r = typeof selectedGenSize !== 'undefined' ? selectedGenSize : 12;
+  var t = typeof selectedGenType !== 'undefined' ? selectedGenType : 'hills';
+  generateWorld(t, r);
+  var names = { overworld: 'Обычный мир', nether: 'Измерение: АД', end: 'Измерение: КРАЙ', heaven: 'Измерение: РАЙ' };
+  var toast = document.getElementById('toast-msg');
+  if (toast) {
+    toast.innerText = names[window.currentDimension] || dim;
+    toast.classList.remove('hidden');
+    setTimeout(function() { toast.classList.add('hidden'); }, 2200);
+  }
+};
+setInterval(function() {
+  if (typeof player === 'undefined' || typeof getBlock !== 'function') return;
+  var bx = Math.floor(player.x), by = Math.floor(player.y + 0.5), bz = Math.floor(player.z);
+  var b = getBlock(bx, by, bz) || getBlock(bx, by + 1, bz);
+  if (!b || window._portalLock) return;
+  var targetDim = null;
+  if (b === 'portal_nether') targetDim = 'nether';
+  else if (b === 'portal_end') targetDim = 'end';
+  else if (b === 'portal_heaven') targetDim = 'heaven';
+  else if (b === 'portal_home') targetDim = 'overworld';
+  if (targetDim) {
+    window._portalLock = true;
+    window.enterDimension(targetDim);
+    setTimeout(function() { window._portalLock = false; }, 1800);
+  }
+}, 250);
+
 function generateWorld(type, radius) {
-radius = Math.round(radius * 1.7); world.clear(); var seed = Math.random() * 100;
-for (var x = -radius; x <= radius; x++) {
-for (var z = -radius; z <= radius; z++) {
-if (type === 'island' && Math.hypot(x, z) > radius * 0.85) continue;
-var h = type === 'hills' ? Math.round(Math.sin((x + seed) * 0.35) * 1.5 + Math.cos((z + seed) * 0.35) * 1.5) : (type === 'island' ? Math.round(2 - Math.hypot(x, z) * 0.25) : 0);
-setBlock(x, h, z, (type === 'island' && h <= 0) ? 'sand' : 'grass'); setBlock(x, h - 1, z, 'dirt'); setBlock(x, h - 2, z, 'stone');
-if (type !== 'flat' && Math.abs(x) > 2 && Math.abs(z) > 2 && Math.random() < 0.025) placeTree(x, h, z);
+  ensureDimensionBlocks();
+  var dim = window.currentDimension || 'overworld';
+  radius = Math.round(radius * 1.7); world.clear();
+  if (!window.currentWorldSeed) window.currentWorldSeed = Math.floor(100000 + Math.random() * 900000);
+  var seedVal = window.currentWorldSeed;
+  var hudSeed = document.getElementById('hud-seed');
+  var dimTag = dim === 'nether' ? ' [АД]' : (dim === 'end' ? ' [КРАЙ]' : (dim === 'heaven' ? ' [РАЙ]' : ''));
+  if (hudSeed) hudSeed.innerText = seedVal + dimTag;
+  var rng = makeSeededRng(seedVal + (dim === 'nether' ? 111 : (dim === 'end' ? 222 : (dim === 'heaven' ? 333 : 0))));
+  var seedPhase = (seedVal % 997) * 0.37;
+
+  for (var x = -radius; x <= radius; x++) {
+    for (var z = -radius; z <= radius; z++) {
+      if ((type === 'island' || dim === 'end' || dim === 'heaven') && Math.hypot(x, z) > radius * 0.85) continue;
+      var h = 0;
+      if (dim === 'nether') {
+        h = Math.round(Math.sin((x + seedPhase) * 0.4) * 2 + Math.cos((z + seedPhase) * 0.4) * 2);
+        var nTop = rng() < 0.25 ? 'soulsand' : 'netherrack';
+        setBlock(x, h, z, nTop);
+        setBlock(x, h - 1, z, 'netherrack');
+        setBlock(x, h - 2, z, 'netherrack');
+        if (Math.abs(x) > 4 && Math.abs(z) > 4 && rng() < 0.02) placeNetherPillar(x, h, z, rng);
+      } else if (dim === 'end') {
+        h = Math.round(1.5 - Math.hypot(x, z) * 0.15);
+        setBlock(x, h, z, 'endstone');
+        setBlock(x, h - 1, z, 'endstone');
+        setBlock(x, h - 2, z, 'obsidian');
+        if (Math.abs(x) > 4 && Math.abs(z) > 4 && rng() < 0.015) placeEndTower(x, h, z, rng);
+      } else if (dim === 'heaven') {
+        h = Math.round(Math.sin((x + seedPhase) * 0.25) * 1.2 + Math.cos((z + seedPhase) * 0.25) * 1.2);
+        setBlock(x, h, z, 'aether_grass');
+        setBlock(x, h - 1, z, 'cloud');
+        setBlock(x, h - 2, z, 'cloud');
+        if (Math.abs(x) > 4 && Math.abs(z) > 4 && rng() < 0.022) placeHeavenTree(x, h, z);
+      } else {
+        h = type === 'hills'
+          ? Math.round(Math.sin((x + seedPhase) * 0.35) * 1.5 + Math.cos((z + seedPhase) * 0.35) * 1.5)
+          : (type === 'island' ? Math.round(2 - Math.hypot(x, z) * 0.25) : 0);
+        var biome = (type === 'hills') ? getBiomeAt(x, z, seedPhase) : 'forest';
+        var topBlock = 'grass', midBlock = 'dirt';
+        if (type === 'island' && h <= 0) { topBlock = 'sand'; midBlock = 'sand'; }
+        else if (biome === 'desert') { topBlock = 'sand'; midBlock = 'sand'; }
+        else if (biome === 'snow') { topBlock = 'snow'; midBlock = 'dirt'; }
+        setBlock(x, h, z, topBlock);
+        setBlock(x, h - 1, z, midBlock);
+        setBlock(x, h - 2, z, 'stone');
+        if (type !== 'flat' && Math.abs(x) > 3 && Math.abs(z) > 3) {
+          if (biome === 'desert' && rng() < 0.016) placeCactus(x, h, z, rng);
+          else if (biome === 'snow' && rng() < 0.024) placeTree(x, h, z, true);
+          else if (biome === 'forest' && rng() < 0.025) placeTree(x, h, z, false);
+        }
+      }
+    }
+  }
+
+  if (dim === 'overworld') {
+    if (type === 'flat') placeTree(-4, 0, 4, false);
+    buildPortalFrame(-5, 1, 5, 'obsidian',   'portal_nether');
+    buildPortalFrame( 0, 1, 6, 'endstone',   'portal_end');
+    buildPortalFrame( 5, 1, 5, 'glowstone',  'portal_heaven');
+  } else {
+    var frameBack = dim === 'nether' ? 'obsidian' : (dim === 'end' ? 'endstone' : 'glowstone');
+    buildPortalFrame(0, 1, 5, frameBack, 'portal_home');
+  }
+
+  spawnMobs(radius); player.x = 0.5; player.y = 5.5; player.z = 0.5; player.vy = 0; player.flying = false; updateFlyUI();
+  saveWorld();
 }
-}
-if (type === 'flat') placeTree(-4, 0, 4);
-spawnMobs(radius); player.x = 0.5; player.y = 5.5; player.z = 0.5; player.vy = 0; player.flying = false; updateFlyUI(); saveWorld();
-}
+
+
 var existingIds = Object.keys(getSavedWorldsMap());
 if (existingIds.length > 0) loadWorldById(existingIds.at(0)); else generateWorld('hills', 10);
 function explodeTNT(tx, ty, tz) {
