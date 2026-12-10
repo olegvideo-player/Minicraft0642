@@ -384,273 +384,6 @@ function loadWorldById(id) {
   if (data.spawn) spawnPoint = data.spawn;
   world.clear(); data.blocks.forEach(function(b) { setBlock(b.x, b.y, b.z, b.type, b.open); });
   document.getElementById('hud-world-name').innerText = worldName; spawnMobs(14); return true;   } 
-// === 3D МОДУЛЬ v0.8: СКЕЛЕТ И КРИПЕР (THREE.JS) ===
-(function() {
-  if (typeof BLOCKS !== 'undefined') {
-    BLOCKS.bone      = { name: 'Кость',  top: '#f8fafc', side: '#e2e8f0', bottom: '#cbd5e1', solid: false };
-    BLOCKS.arrow     = { name: 'Стрела', top: '#94a3b8', side: '#64748b', bottom: '#475569', solid: false };
-    BLOCKS.gunpowder = { name: 'Порох',  top: '#475569', side: '#334155', bottom: '#1e293b', solid: false };
-  }
-
-  window.hostileMobs = [];
-  window.mobArrows = [];
-
-  function showMobToast(txt) {
-    var el = document.getElementById('toast-msg');
-    if (!el) return;
-    el.innerText = txt;
-    el.classList.remove('hidden');
-    clearTimeout(window._mobToastT);
-    window._mobToastT = setTimeout(function() { el.classList.add('hidden'); }, 1800);
-  }
-
-  function getThreeScene() {
-    if (typeof scene !== 'undefined' && scene && scene.add) return scene;
-    if (window.scene && window.scene.add) return window.scene;
-    return null;
-  }
-
-  function buildMobMesh(type) {
-    if (typeof THREE === 'undefined') return null;
-    var g = new THREE.Group();
-    if (type === 'creeper') {
-      var matBody = new THREE.MeshLambertMaterial({ color: 0x22c55e });
-      var matDark = new THREE.MeshLambertMaterial({ color: 0x090d16 });
-      var body = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.95, 0.35), matBody);
-      body.position.y = 0.85;
-      var head = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.55, 0.55), matBody);
-      head.position.y = 1.6;
-      var leg1 = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.4, 0.25), matBody);
-      leg1.position.set(-0.15, 0.2, 0.12);
-      var leg2 = leg1.clone(); leg2.position.set(0.15, 0.2, 0.12);
-      var leg3 = leg1.clone(); leg3.position.set(-0.15, 0.2, -0.12);
-      var leg4 = leg1.clone(); leg4.position.set(0.15, 0.2, -0.12);
-      var eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.11, 0.05), matDark);
-      eyeL.position.set(-0.13, 1.66, 0.27);
-      var eyeR = eyeL.clone(); eyeR.position.set(0.13, 1.66, 0.27);
-      var mouth = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.16, 0.05), matDark);
-      mouth.position.set(0, 1.48, 0.27);
-      g.add(body, head, leg1, leg2, leg3, leg4, eyeL, eyeR, mouth);
-      g.userData.mats = [matBody];
-    } else {
-      var matBone = new THREE.MeshLambertMaterial({ color: 0xf1f5f9 });
-      var matFace = new THREE.MeshLambertMaterial({ color: 0x0f172a });
-      var matBow  = new THREE.MeshLambertMaterial({ color: 0x92400e });
-      var torso = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.72, 0.24), matBone);
-      torso.position.y = 1.05;
-      var skull = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), matBone);
-      skull.position.y = 1.66;
-      var lLeg = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.7, 0.13), matBone);
-      lLeg.position.set(-0.14, 0.35, 0);
-      var rLeg = lLeg.clone(); rLeg.position.set(0.14, 0.35, 0);
-      var lArm = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.65, 0.12), matBone);
-      lArm.position.set(-0.32, 1.1, 0.18); lArm.rotation.x = -1.1;
-      var rArm = lArm.clone(); rArm.position.set(0.32, 1.1, 0.18);
-      var sEyeL = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.09, 0.05), matFace);
-      sEyeL.position.set(-0.12, 1.68, 0.25);
-      var sEyeR = sEyeL.clone(); sEyeR.position.set(0.12, 1.68, 0.25);
-      var bow = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.75, 0.18), matBow);
-      bow.position.set(0.32, 1.15, 0.45);
-      g.add(torso, skull, lLeg, rLeg, lArm, rArm, sEyeL, sEyeR, bow);
-      g.userData.mats = [matBone];
-    }
-    return g;
-  }
-
-  function clearHostiles() {
-    var sc = getThreeScene();
-    for (var i = 0; i < window.hostileMobs.length; i++) {
-      if (sc && window.hostileMobs[i].mesh) sc.remove(window.hostileMobs[i].mesh);
-    }
-    for (var j = 0; j < window.mobArrows.length; j++) {
-      if (sc && window.mobArrows[j].mesh) sc.remove(window.mobArrows[j].mesh);
-    }
-    window.hostileMobs = [];
-    window.mobArrows = [];
-  }
-
-  function damagePlayer(hpLoss) {
-    if (typeof selectedGameMode !== 'undefined' && selectedGameMode === 'creative') return;
-    if (typeof player !== 'undefined' && typeof player.hp === 'number') {
-      player.hp = Math.max(0, player.hp - hpLoss);
-      var bar = document.getElementById('hp-bar');
-      if (bar) {
-        var hearts = Math.ceil(player.hp / 2);
-        bar.innerText = '♥'.repeat(Math.max(0, hearts)) + '♡'.repeat(Math.max(0, 10 - hearts));
-      }
-      if (player.hp <= 0) {
-        player.hp = 20;
-        player.x = 0.5; player.y = 6; player.z = 0.5;
-        showMobToast('Вы погибли! Возрождение...');
-      }
-    }
-  }
-
-  window.spawnHostileWave = function(radius) {
-    clearHostiles();
-    var sc = getThreeScene();
-    var r = Math.min(16, radius || 12);
-    var types = ['creeper', 'skeleton', 'creeper', 'skeleton'];
-    for (var i = 0; i < types.length; i++) {
-      var ang = (Math.PI * 2 / types.length) * i + 0.5;
-      var dist = 6 + (i % 2) * 3;
-      var mx = Math.round(Math.cos(ang) * Math.min(r - 2, dist)) + 0.5;
-      var mz = Math.round(Math.sin(ang) * Math.min(r - 2, dist)) + 0.5;
-      var my = 3;
-      if (typeof getBlock === 'function') {
-        for (var y = 12; y >= -4; y--) {
-          if (getBlock(Math.floor(mx), y, Math.floor(mz))) { my = y + 1.0; break; }
-        }
-      }
-      var mesh = buildMobMesh(types[i]);
-      if (mesh) {
-        mesh.position.set(mx, my, mz);
-        if (sc) sc.add(mesh);
-      }
-      window.hostileMobs.push({
-        type: types[i], x: mx, y: my, z: mz,
-        hp: types[i] === 'creeper' ? 10 : 8,
-        fuse: 0, shootCd: 50 + i * 20, mesh: mesh
-      });
-    }
-  };
-
-  if (typeof window.spawnMobs === 'function') {
-    var _origSpawn = window.spawnMobs;
-    window.spawnMobs = function(radius) {
-      _origSpawn(radius);
-      window.spawnHostileWave(radius);
-    };
-  }
-
-  function explodeCreeper(m) {
-    var cx = Math.floor(m.x), cy = Math.floor(m.y), cz = Math.floor(m.z);
-    if (typeof setBlock === 'function') {
-      for (var dx = -2; dx <= 2; dx++) {
-        for (var dy = -1; dy <= 2; dy++) {
-          for (var dz = -2; dz <= 2; dz++) {
-            if (dx * dx + dy * dy + dz * dz <= 5) setBlock(cx + dx, cy + dy, cz + dz, null);
-          }
-        }
-      }
-    }
-    if (Math.hypot(player.x - m.x, player.z - m.z) < 3.5) {
-      damagePlayer(6);
-      player.vy = 0.28;
-    }
-    showMobToast('ББУМ! Крипер взорвался!');
-  }
-
-  var brkBtn = document.getElementById('btn-break');
-  if (brkBtn) {
-    brkBtn.addEventListener('touchstart', tryHitHostile, { passive: true });
-    brkBtn.addEventListener('mousedown', tryHitHostile);
-  }
-  function tryHitHostile() {
-    if (typeof player === 'undefined') return;
-    var sc = getThreeScene();
-    var sin = Math.sin(player.yaw), cos = Math.cos(player.yaw);
-    for (var i = window.hostileMobs.length - 1; i >= 0; i--) {
-      var m = window.hostileMobs[i];
-      var vx = m.x - player.x, vz = m.z - player.z;
-      var dist = Math.hypot(vx, vz);
-      if (dist < 3.6 && (vx * sin + vz * cos) / (dist || 1) > 0.6) {
-        m.hp -= 4;
-        m.x += sin * 0.8; m.z += cos * 0.8;
-        if (m.hp <= 0) {
-          var drop = m.type === 'creeper' ? 'gunpowder' : 'bone';
-          if (typeof inv !== 'undefined') inv[drop] = (inv[drop] || 0) + 1;
-          if (sc && m.mesh) sc.remove(m.mesh);
-          showMobToast(m.type === 'creeper' ? 'Крипер побеждён! +Порох' : 'Скелет побеждён! +Кость');
-          window.hostileMobs.splice(i, 1);
-        } else {
-          showMobToast((m.type === 'creeper' ? 'Крипер' : 'Скелет') + ' HP: ' + m.hp);
-        }
-        break;
-      }
-    }
-  }
-
-  setInterval(function() {
-    if (typeof player === 'undefined' || !window.hostileMobs) return;
-    var hud = document.getElementById('hud');
-    if (hud && hud.classList.contains('hidden')) return;
-    var sc = getThreeScene();
-
-    if (window.hostileMobs.length === 0 && typeof world !== 'undefined' && world.size > 0) {
-      window.spawnHostileWave(12);
-    }
-
-    for (var i = window.hostileMobs.length - 1; i >= 0; i--) {
-      var m = window.hostileMobs[i];
-      var dx = player.x - m.x, dz = player.z - m.z;
-      var dist = Math.hypot(dx, dz) || 0.01;
-
-      if (typeof getBlock === 'function') {
-        var bx = Math.floor(m.x), bz = Math.floor(m.z);
-        if (!getBlock(bx, Math.floor(m.y - 0.15), bz) && m.y > -10) m.y -= 0.25;
-        if (getBlock(bx, Math.floor(m.y + 0.15), bz)) m.y += 1.0;
-      }
-
-      if (m.type === 'creeper') {
-        if (dist > 2.1 && dist < 16) {
-          m.x += (dx / dist) * 0.065;
-          m.z += (dz / dist) * 0.065;
-          m.fuse = Math.max(0, m.fuse - 1);
-        } else if (dist <= 2.3) {
-          m.fuse++;
-          if (m.fuse === 1) showMobToast('С-с-с... Крипер шипит!');
-          if (m.fuse >= 28) {
-            explodeCreeper(m);
-            if (sc && m.mesh) sc.remove(m.mesh);
-            window.hostileMobs.splice(i, 1);
-            continue;
-          }
-        }
-        if (m.mesh && m.mesh.userData.mats) {
-          var flash = (m.fuse > 0 && Math.floor(m.fuse / 3) % 2 === 0);
-          m.mesh.userData.mats[0].color.setHex(flash ? 0xffffff : 0x22c55e);
-        }
-      } else {
-        if (dist > 7.5 && dist < 18) { m.x += (dx / dist) * 0.055; m.z += (dz / dist) * 0.055; }
-        else if (dist < 4.5) { m.x -= (dx / dist) * 0.05; m.z -= (dz / dist) * 0.05; }
-        if (dist < 14 && --m.shootCd <= 0) {
-          m.shootCd = 55;
-          var aMesh = null;
-          if (typeof THREE !== 'undefined' && sc) {
-            aMesh = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.55), new THREE.MeshBasicMaterial({ color: 0xf8fafc }));
-            aMesh.position.set(m.x, m.y + 1.25, m.z);
-            aMesh.rotation.y = Math.atan2(dx, dz);
-            sc.add(aMesh);
-          }
-          window.mobArrows.push({
-            x: m.x, y: m.y + 1.25, z: m.z,
-            vx: (dx / dist) * 0.35, vy: ((player.y + 1.0 - (m.y + 1.25)) / dist) * 0.35, vz: (dz / dist) * 0.35,
-            life: 45, mesh: aMesh
-});
-}
-}
-if (m.mesh) {
-m.mesh.position.set(m.x, m.y, m.z);
-m.mesh.rotation.y = Math.atan2(dx, dz);
-}
-}
-for (var j = window.mobArrows.length - 1; j >= 0; j--) {
-var a = window.mobArrows[j];
-a.x += a.vx; a.y += a.vy; a.z += a.vz; a.life--;
-if (a.mesh) a.mesh.position.set(a.x, a.y, a.z);
-if (Math.hypot(a.x - player.x, a.z - player.z) < 0.65 && Math.abs(a.y - (player.y + 1)) < 1.1) {
-damagePlayer(2);
-showMobToast('В вас попала стрела Скелета!');
-if (sc && a.mesh) sc.remove(a.mesh);
-window.mobArrows.splice(j, 1);
-} else if (a.life <= 0) {
-if (sc && a.mesh) sc.remove(a.mesh);
-window.mobArrows.splice(j, 1);
-}
-}
-}, 50);
-})();
  function drawHostileOverlay() { return;
 var cvs = null
     var hud = doc.getElementById('hud');
@@ -747,27 +480,40 @@ function createNewWorld() {
   var rawSeed = (document.getElementById('world-seed-input') ? document.getElementById('world-seed-input').value : '').replace(/[^0-9]/g, '');
   window.currentWorldSeed = rawSeed ? parseInt(rawSeed, 10) : Math.floor(100000 + Math.random() * 900000);
   currentWorldId = 'world_' + Date.now(); worldName = document.getElementById('world-name-input').value.trim() || 'Новый мир';
-  gameMode = selectedGameMode; playerHP = 20; playerFood = 20; chestInv = {}; spawnPoint = { x: 0.5, y: 5.5, z: 0.5 };
+  gameMode = selectedGameMode; playerHP = 20; playerFood = spawnPoint = { x: 0.5, y: 8.5, z: 0.5 };
+    
   if (gameMode === 'survival') {
     invCounts = { sword: 1, stone_sword: 0, apple: 5, grass: 0, dirt: 0, stone: 0, sand: 0, wood: 0, planks: 16, leaves: 0, brick: 0, tnt: 0, glass: 0, craft: 0, gold: 0, diamond: 0, door_wood: 0, door_iron: 0, bed: 0, chest: 0, furnace: 0 };
     hotbarTypes = ['sword', 'apple', 'planks', 'grass', 'stone'];
   }
-  document.getElementById('hud-world-name').innerText = worldName; generateWorld(selectedGenType, selectedGenSize); updateSurvUI(); updateHotbarUI(); showScreen('hud');
+  document.getElementById('hud-world-name').innerText = worldName; generateWorld(selectedGenType, selectedGenSize); var topSurface = 12; while (topSurface > -12 && !getBlock(0, topSurface, 0)) topSurface--; spawnPoint = { x: 0.5, y: topSurface + 3.2, z: 0.5 }; player.x = spawnPoint.x; player.y = spawnPoint.y
+; player.z = spawnPoint.z; player.vy = 0; updateSurvUI(); updateHotbarUI(); showScreen('hud'); }
+var player = { x: 0.5, y: 8.5, z: 0.5, vy: 0, yaw: 0, pitch: 0.2, height: 1.65, onGround: false, flying: false };
+
+function updateFlyUI() { document.getElementById('fly-controls').classList.toggle('hidden', !player.flying); var t = LANG[currentLang]; document.getElementById('hud-mode').innerText = gameMode === 'survival' ? t.surv : (player.flying ? t.modeF : t.modeC); } function spawnMobs(radius) {
+  mobs = [];
+  var types = ['chicken', 'pig', 'sheep', 'creeper', 'skeleton', 'zombie'];
+  var count = 14;
+  var nearR = Math.min(radius, 14);
+  for (var i = 0; i < count; i++) {
+    var t = types[i % types.length];
+    var mx = Math.floor((Math.random() - 0.5) * nearR * 2) + 0.5;
+    var mz = Math.floor((Math.random() - 0.5) * nearR * 2) + 0.5;
+    if (Math.hypot(mx, mz) < 3) mx += 4;
+    mobs.push({ type: t, x: mx, y: 8, z: mz, vy: 0, yaw: Math.random() * 6.28, timer: Math.random() * 100, walkPhase: Math.random() * 6, hurt: 0, hp: (t === 'creeper' || t === 'skeleton' || t === 'zombie') ? 6 : 3, fuse: 0 });
+  }
 }
 
-var player = { x: 0.5, y: 4.6, z: 0.5, vy: 0, yaw: 0, pitch: -0.25, onGround: false, flying: false, height: 1.6 };
-function updateFlyUI() { document.getElementById('fly-controls').classList.toggle('hidden', !player.flying); var t = LANG[currentLang]; document.getElementById('hud-mode').innerText = gameMode === 'survival' ? t.surv : (player.flying ? t.modeF : t.modeC); }
-function spawnMobs(radius) {
-  mobs = []; var types = ['chicken', 'pig', 'sheep'], count = Math.max(6, Math.floor(radius / 2));
-  for (var i = 0; i < count; i++) mobs.push({ type: types[i % 3], x: Math.floor((Math.random() - 0.5) * radius) + 0.5, y: 6, z: Math.floor((Math.random() - 0.5) * radius) + 0.5, vy: 0, yaw: Math.random() * 6.28, timer: Math.random() * 100, walkPhase: Math.random() * 6, hurt: 0, hp: 3 });
-}function makeSeededRng(seedVal) {
+
+
+function makeSeededRng(seedVal) {
   var s = (Number(seedVal) || 642) % 2147483647;
   if (s <= 0) s += 2147483646;
   return function() {
     s = (s * 16807) % 2147483647;
     return (s - 1) / 2147483646;
   };
-}
+}   
 function placeTree(tx, ty, tz, isSpruce) {
   var hMax = isSpruce ? 4 : 3;
   for (var h = 1; h <= hMax; h++) setBlock(tx, ty + h, tz, 'wood');
@@ -871,11 +617,39 @@ setInterval(function() {
     setTimeout(function() { window._portalLock = false; }, 1800);
   }
 }, 250);
+function ensureOreBlocks() {
+  if (typeof BLOCKS === 'undefined') return;
+  BLOCKS.bedrock     = { name: 'Бедрок',        top: '#111827', side: '#030712', bottom: '#000000', solid: true };
+  BLOCKS.coal_ore    = { name: 'Угольная руда', top: '#4b5563', side: '#374151', bottom: '#1f2937', solid: true };
+  BLOCKS.iron_ore    = { name: 'Железная руда', top: '#d6d3d1', side: '#a8a29e', bottom: '#78716c', solid: true };
+  BLOCKS.gold_ore    = { name: 'Золотая руда',  top: '#fde047', side: '#eab308', bottom: '#ca8a04', solid: true };
+  BLOCKS.diamond_ore = { name: 'Алмазная руда', top: '#22d3ee', side: '#06b6d4', bottom: '#0891b2', solid: true };
+  BLOCKS.quartz_ore  = { name: 'Кварц Ада',     top: '#fef2f2', side: '#fecaca', bottom: '#991b1b', solid: true };
+}
+
+function pickUndergroundBlock(x, y, z, dim, rng) {
+  if (y <= -12) return 'bedrock';
+  var cave = Math.sin(x * 0.45 + y * 0.6) + Math.cos(z * 0.45 - y * 0.5);
+  if (y <= -3 && y >= -10 && cave > 1.55) return null;
+  var r = rng();
+  if (dim === 'nether') {
+    if (r < 0.055) return 'quartz_ore';
+    return 'netherrack';
+  }
+  if (dim === 'end') return r < 0.04 ? 'obsidian' : 'endstone';
+  if (dim === 'heaven') return r < 0.05 ? 'glowstone' : 'cloud';
+  if (y <= -8 && r < 0.022) return 'diamond_ore';
+  if (y <= -5 && r < 0.04)  return 'gold_ore';
+  if (y <= -2 && r < 0.065) return 'iron_ore';
+  if (r < 0.09) return 'coal_ore';
+  return 'stone';
+}
 
 function generateWorld(type, radius) {
   ensureDimensionBlocks();
+  ensureOreBlocks();
   var dim = window.currentDimension || 'overworld';
-  radius = Math.round(radius * 1.7); world.clear();
+  radius = Math.round(radius * 2.4); world.clear();
   if (!window.currentWorldSeed) window.currentWorldSeed = Math.floor(100000 + Math.random() * 900000);
   var seedVal = window.currentWorldSeed;
   var hudSeed = document.getElementById('hud-seed');
@@ -883,6 +657,7 @@ function generateWorld(type, radius) {
   if (hudSeed) hudSeed.innerText = seedVal + dimTag;
   var rng = makeSeededRng(seedVal + (dim === 'nether' ? 111 : (dim === 'end' ? 222 : (dim === 'heaven' ? 333 : 0))));
   var seedPhase = (seedVal % 997) * 0.37;
+  var minDepth = (dim === 'overworld' || dim === 'nether') ? -12 : -4;
 
   for (var x = -radius; x <= radius; x++) {
     for (var z = -radius; z <= radius; z++) {
@@ -893,24 +668,31 @@ function generateWorld(type, radius) {
         var nTop = rng() < 0.25 ? 'soulsand' : 'netherrack';
         setBlock(x, h, z, nTop);
         setBlock(x, h - 1, z, 'netherrack');
-        setBlock(x, h - 2, z, 'netherrack');
+        for (var ny = h - 2; ny >= minDepth; ny--) {
+          var nb = pickUndergroundBlock(x, ny, z, 'nether', rng);
+          if (nb) setBlock(x, ny, z, nb);
+        }
         if (Math.abs(x) > 4 && Math.abs(z) > 4 && rng() < 0.02) placeNetherPillar(x, h, z, rng);
       } else if (dim === 'end') {
-        h = Math.round(1.5 - Math.hypot(x, z) * 0.15);
+        h = Math.round(1.5 - Math.hypot(x, z) * 0.12);
         setBlock(x, h, z, 'endstone');
-        setBlock(x, h - 1, z, 'endstone');
-        setBlock(x, h - 2, z, 'obsidian');
+        for (var ey = h - 1; ey >= minDepth; ey--) {
+          var eb = pickUndergroundBlock(x, ey, z, 'end', rng);
+          if (eb) setBlock(x, ey, z, eb);
+        }
         if (Math.abs(x) > 4 && Math.abs(z) > 4 && rng() < 0.015) placeEndTower(x, h, z, rng);
       } else if (dim === 'heaven') {
         h = Math.round(Math.sin((x + seedPhase) * 0.25) * 1.2 + Math.cos((z + seedPhase) * 0.25) * 1.2);
         setBlock(x, h, z, 'aether_grass');
-        setBlock(x, h - 1, z, 'cloud');
-        setBlock(x, h - 2, z, 'cloud');
+        for (var hy = h - 1; hy >= minDepth; hy--) {
+          var hb = pickUndergroundBlock(x, hy, z, 'heaven', rng);
+          if (hb) setBlock(x, hy, z, hb);
+        }
         if (Math.abs(x) > 4 && Math.abs(z) > 4 && rng() < 0.022) placeHeavenTree(x, h, z);
       } else {
         h = type === 'hills'
-          ? Math.round(Math.sin((x + seedPhase) * 0.35) * 1.5 + Math.cos((z + seedPhase) * 0.35) * 1.5)
-          : (type === 'island' ? Math.round(2 - Math.hypot(x, z) * 0.25) : 0);
+          ? Math.round(Math.sin((x + seedPhase) * 0.28) * 2.2 + Math.cos((z + seedPhase) * 0.28) * 2.2)
+          : (type === 'island' ? Math.round(3 - Math.hypot(x, z) * 0.2) : 0);
         var biome = (type === 'hills') ? getBiomeAt(x, z, seedPhase) : 'forest';
         var topBlock = 'grass', midBlock = 'dirt';
         if (type === 'island' && h <= 0) { topBlock = 'sand'; midBlock = 'sand'; }
@@ -918,7 +700,11 @@ function generateWorld(type, radius) {
         else if (biome === 'snow') { topBlock = 'snow'; midBlock = 'dirt'; }
         setBlock(x, h, z, topBlock);
         setBlock(x, h - 1, z, midBlock);
-        setBlock(x, h - 2, z, 'stone');
+        setBlock(x, h - 2, z, midBlock);
+        for (var oy = h - 3; oy >= minDepth; oy--) {
+          var ob = pickUndergroundBlock(x, oy, z, 'overworld', rng);
+          if (ob) setBlock(x, oy, z, ob);
+        }
         if (type !== 'flat' && Math.abs(x) > 3 && Math.abs(z) > 3) {
           if (biome === 'desert' && rng() < 0.016) placeCactus(x, h, z, rng);
           else if (biome === 'snow' && rng() < 0.024) placeTree(x, h, z, true);
@@ -937,11 +723,14 @@ function generateWorld(type, radius) {
     var frameBack = dim === 'nether' ? 'obsidian' : (dim === 'end' ? 'endstone' : 'glowstone');
     buildPortalFrame(0, 1, 5, frameBack, 'portal_home');
   }
+spawnMobs(radius);
+var spawnTop = 10;
+while (spawnTop > -12 && !getBlock(0, spawnTop, 0)) spawnTop--;
+player.x = 0.5; player.y = spawnTop + 3.2; player.z = 0.5; player.vy = 0;
 
-  spawnMobs(radius); player.x = 0.5; player.y = 5.5; player.z = 0.5; player.vy = 0; player.flying = false; updateFlyUI();
+   player.vy = 0; player.flying = false; updateFlyUI();
   saveWorld();
 }
-
 
 var existingIds = Object.keys(getSavedWorldsMap());
 if (existingIds.length > 0) loadWorldById(existingIds.at(0)); else generateWorld('hills', 10);
@@ -978,22 +767,42 @@ if (t.identifier === camTouchId) { player.yaw += (t.clientX - lastCam.x) * sensi
 function resetCam(e) { for (var i = 0; i < e.changedTouches.length; i++) if (e.changedTouches.item(i).identifier === camTouchId) camTouchId = null; }
 canvas.addEventListener('touchend', resetCam); canvas.addEventListener('touchcancel', resetCam);
 function raycast() {
-var cosP = Math.cos(player.pitch), dx = Math.sin(player.yaw) * cosP, dy = Math.sin(player.pitch), dz = Math.cos(player.yaw) * cosP, prev = null;
-for (var step = 0.0; step <= 7.5; step += 0.025) {
-var px = player.x + dx * step, py = player.y + dy * step, pz = player.z + dz * step;
-for (var mi = 0; mi < mobs.length; mi++) {
-var m = mobs[mi], mH = m.type === 'zombie' ? 1.7 : 1.0;
-if (Math.hypot(px - m.x, pz - m.z) < 0.95 && py >= m.y - 0.1 && py <= m.y + mH) return { mob: m };
+  var ox = player.x, oy = player.y, oz = player.z;
+  var yaw = player.yaw, pitch = player.pitch;
+  if (typeof camMode !== 'undefined') {
+    if (camMode === 1) { ox -= Math.sin(yaw) * 3.5 * Math.cos(pitch); oy -= Math.sin(pitch) * 3.5; oz -= Math.cos(yaw) * 3.5 * Math.cos(pitch); }
+    else if (camMode === 2) { ox += Math.sin(yaw) * 3.5; oz += Math.cos(yaw) * 3.5; yaw += Math.PI; pitch = -pitch; }
+  }
+  var dx = Math.sin(yaw) * Math.cos(pitch);
+  var dy = Math.sin(pitch);
+  var dz = Math.cos(yaw) * Math.cos(pitch);
+  var maxDist = (typeof camMode !== 'undefined' && camMode !== 0) ? 11.0 : 7.5;
+  var prev = { x: Math.floor(ox), y: Math.floor(oy), z: Math.floor(oz) };
+  for (var t = 0.05; t <= maxDist; t += 0.02) {
+    var px = ox + dx * t, py = oy + dy * t, pz = oz + dz * t;
+    if (typeof mobs !== 'undefined') {
+      for (var mi = 0; mi < mobs.length; mi++) {
+        var m = mobs[mi], mH = (m.type === 'zombie' || m.type === 'skeleton' || m.type === 'creeper') ? 1.7 : 1.0;
+        if (Math.hypot(px - m.x, pz - m.z) < 0.48 && py >= m.y && py <= m.y + mH) {
+          return { mob: m, hit: null, prev: null };
+        }
+      }
+    }
+    var bx = Math.floor(px), by = Math.floor(py), bz = Math.floor(pz);
+    if (prev.x === bx && prev.y === by && prev.z === bz) continue;
+    var b = getBlock(bx, by, bz);
+    if (b && BLOCKS[b.type] && BLOCKS[b.type].solid !== false) {
+      return { hit: { x: bx, y: by, z: bz }, prev: prev, mob: null };
+    }
+    prev = { x: bx, y: by, z: bz };
+  }
+  return null;
 }
-var rx = Math.floor(px), ry = Math.floor(py), rz = Math.floor(pz);
-if (hasBlock(rx, ry, rz)) return { hit: { x: rx, y: ry, z: rz }, prev: prev };
-prev = { x: rx, y: ry, z: rz };
-}
-return null;
-}
+
+
 function getWeaponDmg() { var h = hotbarTypes[activeSlot]; return h === 'sword' ? 3 : (h === 'stone_sword' ? 2 : 1); }
 var isBreaking = false, breakKey = '', breakProg = 0, breakMax = 30, btnBreak = document.getElementById('btn-break');
-function triggerHitOrStartBreak() {
+function triggerHitOrStartBreak() {                               
 swingAnim = 1; var res = raycast(); if (!res) return;
 if (res.mob) {
 res.mob.hurt = 15; res.mob.vy = 0.14; res.mob.yaw = player.yaw; res.mob.hp = (res.mob.hp || 3) - getWeaponDmg(); playSound('hit');
@@ -1017,18 +826,20 @@ e.preventDefault(); e.stopPropagation(); swingAnim = 1; var res = raycast();
 if (res && res.hit) {
 var tb = getBlock(res.hit.x, res.hit.y, res.hit.z);
 if (tb) {
-if (tb.type === 'craft') { toggleCraft(true, 'craft'); return; }
-if (tb.type === 'furnace') { toggleCraft(true, 'furnace'); return; }
-if (tb.type === 'chest') { toggleCraft(true, 'chest'); return; }
-if (tb.type === 'door_wood' || tb.type === 'door_iron') { tb.open = !tb.open; playSound('door'); showToast(tb.open ? 'Дверь открыта' : 'Дверь закрыта'); return; }
-if (tb.type === 'bed') {
-spawnPoint = { x: tb.x + 0.5, y: tb.y + 2.6, z: tb.z + 0.5 };
-if (getSkyColor(worldTime).night) { worldTime = 0.25; showToast('Вы поспали до утра!'); }
+  if (!BLOCKS[held] || BLOCKS[held].isItem || (gameMode === 'survival' && (invCounts[held] || 0) <= 0)) return;
+  if (res && res.prev) {
+    var p = res.prev;
+    if (Math.hypot(p.x + 0.5 - player.x, p.z + 0.5 - player.z) >= 0.48 || Math.abs(p.y + 0.5 - (player.y - 0.8)) >= 0.78) {
+      setBlock(p.x, p.y, p.z, held, false); if (gameMode === 'survival') { invCounts[held]--; updateHotbarUI(); } playSound('place');
+    }
+  }
+
+if (getSkyColor(worldTime).night) { worldTime = 0.25; showToast('Вы поспали до утра!'); }      
 else showToast('Точка возрождения задана!');
 playSound('place'); return;
 }
 }
-}
+
 var held = hotbarTypes[activeSlot];
 if (held === 'apple' && gameMode === 'survival' && invCounts.apple > 0 && playerFood < 20) { invCounts.apple--; playerFood = Math.min(20, playerFood + 6); playSound('place'); updateSurvUI(); updateHotbarUI(); return; }
 if (BLOCKS[held].isItem || (gameMode === 'survival' && (invCounts[held] || 0) <= 0)) return;
@@ -1049,9 +860,11 @@ lastJumpTap = now;
 var btnFlyUp = document.getElementById('btn-fly-up'), btnFlyDown = document.getElementById('btn-fly-down');
 btnFlyUp.addEventListener('touchstart', function(e) { e.preventDefault(); e.stopPropagation(); flyDir = 1; }); btnFlyUp.addEventListener('touchend', function(e) { e.stopPropagation(); flyDir = 0; });
 btnFlyDown.addEventListener('touchstart', function(e) { e.preventDefault(); e.stopPropagation(); flyDir = -1; }); btnFlyDown.addEventListener('touchend', function(e) { e.stopPropagation(); flyDir = 0; });
-function isSolidAt(x, y, z) { var b = getBlock(Math.floor(x), Math.floor(y), Math.floor(z)); if (!b || !BLOCKS[b.type].solid) return false; if (BLOCKS[b.type].isDoor && b.open) return false; return true; }
+ function isSolidAt(x, y, z) { var b = getBlock(Math.floor(x), Math.floor(y), Math.floor(z)); if (!b || !BLOCKS[b.type] || BLOCKS[b.type].solid === false) return false; if (BLOCKS[b.type].isDoor && b.open) return false; return true; }
+ 
+
 function canStandAt(nx, ny, nz) { var r = 0.22, offsets = [{x:-r,z:-r},{x:r,z:-r},{x:-r,z:r},{x:r,z:r}]; for (var i = 0; i < 4; i++) { var cx = nx + offsets[i].x, cz = nz + offsets[i].z; if (isSolidAt(cx, ny - 1.45, cz) || isSolidAt(cx, ny - 0.25, cz)) return false; } return true; }
-function project(x, y, z, camX, camY, camZ, yaw, pitch) { var dx = x - camX, dy = y - camY, dz = z - camZ, cosY = Math.cos(-yaw), sinY = Math.sin(-yaw), x1 = dx * cosY - dz * sinY, z1 = dx * sinY + dz * cosY, cosP = Math.cos(-pitch), sinP = Math.sin(-pitch), y2 = dy * cosP - z1 * sinP, z2 = dy * sinP + z1 * cosP; if (z2 <= 0.1) return null; var fov = Math.max(canvas.width, canvas.height) * 0.55; return { x: canvas.width / 2 + (x1 / z2) * fov, y: canvas.height / 2 - (y2 / z2) * fov, z: z2 }; }
+function project(x, y, z, camX,   camY, camZ, yaw, pitch) { var dx = x - camX, dy = y - camY, dz = z - camZ, cosY = Math.cos(-yaw), sinY = Math.sin(-yaw), x1 = dx * cosY - dz * sinY, z1 = dx * sinY + dz * cosY, cosP = Math.cos(-pitch), sinP = Math.sin(-pitch), y2 = dy * cosP - z1 * sinP, z2 = dy * sinP + z1 * cosP; if (z2 <= 0.1) return null; var fov = Math.max(canvas.width, canvas.height) * 0.55; return { x: canvas.width / 2 + (x1 / z2) * fov, y: canvas.height / 2 - (y2 / z2) * fov, z: z2 }; }
 function v(x, y, z) { return { x: x, y: y, z: z }; }
 var FACES = [{ dir: v(0, 1, 0), shade: 'top', verts: [v(0,1,0), v(1,1,0), v(1,1,1), v(0,1,1)] }, { dir: v(0, -1, 0), shade: 'bottom', verts: [v(0,0,1), v(1,0,1), v(1,0,0), v(0,0,0)] }, { dir: v(0, 0, 1), shade: 'side', verts: [v(0,0,1), v(0,1,1), v(1,1,1), v(1,0,1)] }, { dir: v(0, 0, -1), shade: 'side', verts: [v(1,0,0), v(1,1,0), v(0,1,0), v(0,0,0)] }, { dir: v(1, 0, 0), shade: 'side', verts: [v(1,0,1), v(1,1,1), v(1,1,0), v(1,0,0)] }, { dir: v(-1, 0, 0), shade: 'side', verts: [v(0,0,0), v(0,1,0), v(0,1,1), v(0,0,1)] }];
 function getSkyColor(t) { var sh = Math.sin(t * Math.PI * 2); return sh > 0.2 ? { sky: '#87CEEB', night: false } : (sh > -0.2 ? { sky: '#E57373', night: false } : { sky: '#0D1B2A', night: true }); }
@@ -1092,10 +905,42 @@ addRotatedPart(renderList, pObj, 0, 1.27, 0, 0.42, 0.42, 0.42, playerSkin.hair, 
 addRotatedPart(renderList, pObj, -0.10, 1.46, 0.21, 0.06, 0.05, 0.03, '#111', '#111', camX, camY, camZ, camYaw, camPitch);
 addRotatedPart(renderList, pObj,  0.10, 1.46, 0.21, 0.06, 0.05, 0.03, '#111', '#111', camX, camY, camZ, camYaw, camPitch);
 }
-function renderMob(renderList, m, camX, camY, camZ, camYaw, camPitch) {
+function renderMob(renderList, m, camX, camY, camZ, camYaw, camPitch) {     if (m.onFire) {
+    var flicker = Math.sin(Date.now() * 0.025 + m.x) * 0.08;
+    addRotatedPart(renderList, m, -0.12, 1.62 + flicker, 0.05, 0.16, 0.34, 0.16, '#FFEB3B', '#FF5722', camX, camY, camZ, camYaw, camPitch);
+    addRotatedPart(renderList, m,  0.12, 1.58 - flicker, -0.05, 0.16, 0.30, 0.16, '#FFF176', '#E64A19', camX, camY, camZ, camYaw, camPitch);
+  }
+ if (m.type === 'creeper') {
+    var flash = (m.fuse > 0 && Math.floor(m.fuse / 3) % 2 === 0);
+    var cTop = hurt ? '#EF5350' : (flash ? '#FFFFFF' : '#4CAF50');
+    var cSide = hurt ? '#E53935' : (flash ? '#FFF59D' : '#2E7D32');
+    addRotatedPart(renderList, m, -0.13, 0,  legSwing, 0.20, 0.42, 0.24, cTop, cSide, camX, camY, camZ, camYaw, camPitch);
+    addRotatedPart(renderList, m,  0.13, 0, -legSwing, 0.20, 0.42, 0.24, cTop, cSide, camX, camY, camZ, camYaw, camPitch);
+    addRotatedPart(renderList, m, 0, 0.42, 0, 0.44, 0.85, 0.28, cTop, cSide, camX, camY, camZ, camYaw, camPitch);
+    addRotatedPart(renderList, m, 0, 1.27, 0, 0.46, 0.46, 0.46, cTop, cSide, camX, camY, camZ, camYaw, camPitch);
+    addRotatedPart(renderList, m, -0.11, 1.48, 0.24, 0.09, 0.09, 0.03, '#111111', '#111111', camX, camY, camZ, camYaw, camPitch);
+    addRotatedPart(renderList, m,  0.11, 1.48, 0.24, 0.09, 0.09, 0.03, '#111111', '#111111', camX, camY, camZ, camYaw, camPitch);
+    addRotatedPart(renderList, m,  0.00, 1.33, 0.24, 0.18, 0.12, 0.03, '#111111', '#111111', camX, camY, camZ, camYaw, camPitch);
+    return;
+  }
+  if (m.type === 'skeleton') {
+    var bTop = hurt ? '#EF5350' : '#F8FAFC';
+    var bSide = hurt ? '#E53935' : '#CBD5E1';
+    addRotatedPart(renderList, m, -0.11, 0,  legSwing, 0.12, 0.68, 0.12, bTop, bSide, camX, camY, camZ, camYaw, camPitch);
+    addRotatedPart(renderList, m,  0.11, 0, -legSwing, 0.12, 0.68, 0.12, bTop, bSide, camX, camY, camZ, camYaw, camPitch);
+    addRotatedPart(renderList, m, 0, 0.68, 0, 0.40, 0.62, 0.20, bTop, bSide, camX, camY, camZ, camYaw, camPitch);
+    addRotatedPart(renderList, m, -0.27, 1.05, 0.22, 0.11, 0.11, 0.52, bTop, bSide, camX, camY, camZ, camYaw, camPitch);
+    addRotatedPart(renderList, m,  0.27, 1.05, 0.22, 0.11, 0.11, 0.52, bTop, bSide, camX, camY, camZ, camYaw, camPitch);
+    addRotatedPart(renderList, m,  0.29, 0.85, 0.48, 0.06, 0.68, 0.12, '#8D6E63', '#5D4037', camX, camY, camZ, camYaw, camPitch);
+    addRotatedPart(renderList, m, 0, 1.30, 0, 0.44, 0.44, 0.44, bTop, bSide, camX, camY, camZ, camYaw, camPitch);
+    addRotatedPart(renderList, m, -0.10, 1.50, 0.23, 0.09, 0.07, 0.03, '#1E293B', '#1E293B', camX, camY, camZ, camYaw, camPitch);
+    addRotatedPart(renderList, m,  0.10, 1.50, 0.23, 0.09, 0.07, 0.03, '#1E293B', '#1E293B', camX, camY, camZ, camYaw, camPitch);
+    return;
+  }
+
 var legSwing = Math.sin(m.walkPhase) * 0.12, hurt = m.hurt > 0;
 if (m.type === 'zombie') {
-var zSkin = hurt ? '#EF5350' : '#4CAF50';
+var zSkin = hurt ? '#EF5350' : '#4CAF50';   
 addRotatedPart(renderList, m, -0.11, 0, legSwing, 0.20, 0.65, 0.20, '#3949AB', '#303F9F', camX, camY, camZ, camYaw, camPitch);
 addRotatedPart(renderList, m,  0.11, 0, -legSwing, 0.20, 0.65, 0.20, '#3949AB', '#303F9F', camX, camY, camZ, camYaw, camPitch);
 addRotatedPart(renderList, m, 0, 0.65, 0, 0.44, 0.62, 0.24, '#00ACC1', '#00838F', camX, camY, camZ, camYaw, camPitch);
@@ -1174,12 +1019,13 @@ function loop() {
     if (player.flying) { player.x += moveX; player.z += moveZ; player.y += flyDir * 0.11; }
     else {
       var moved = false;
-      if (canStandAt(player.x + moveX, player.y, player.z)) { player.x += moveX; moved = true; }
+      if (canStandAt(player.x + moveX, player.y, player.z)) { player.x += moveX; moved = true; }          
       if (canStandAt(player.x, player.y, player.z + moveZ)) { player.z += moveZ; moved = true; }
       if (!moved && player.onGround && Math.hypot(moveX, moveZ) > 0.02 && canStandAt(player.x + moveX * 1.5, player.y + 1.05, player.z + moveZ * 1.5)) { player.vy = 0.18; player.onGround = false; }
       player.vy -= 0.009; player.y += player.vy;
       var footY = Math.floor(player.y - player.height);
-      if (isSolidAt(player.x, footY, player.z) && player.vy <= 0) {
+          if ((isSolidAt(player.x, footY, player.z) || isSolidAt(player.x - 0.2, footY, player.z - 0.2) || isSolidAt(player.x + 0.2, footY, player.z + 0.2)) && player.vy <= 0) {
+ 
         if (gameMode === 'survival' && player.vy < -0.28) { playerHP = Math.max(0, playerHP - Math.round((-player.vy - 0.25) * 25)); playSound('hit'); updateSurvUI(); }
         player.y = footY + 1 + player.height; player.vy = 0; player.onGround = true;
       } else player.onGround = false;
@@ -1192,7 +1038,8 @@ function loop() {
         mobs.push({ type: 'zombie', x: player.x + Math.cos(ang) * 12, y: player.y + 2, z: player.z + Math.sin(ang) * 12, vy: 0, yaw: 0, timer: 50, walkPhase: 0, hurt: 0, hp: 5 });
       }
     }
-    if (player.y < -15) { player.x = spawnPoint.x; player.y = spawnPoint.y; player.z = spawnPoint.z; player.vy = 0; }
+      if (player.y < -22) { var topY = 5; while (topY > -15 && !isSolidAt(0.5, topY, 0.5)) topY--; player.x = 0.5; player.y = topY + 2.8; player.z = 0.5; player.vy = 0; }
+ 
     camX = player.x; camY = player.y; camZ = player.z; camYaw = player.yaw; camPitch = player.pitch;
     if (cameraMode === 3) { camX = player.x - Math.sin(player.yaw) * 3.4; camZ = player.z - Math.cos(player.yaw) * 3.4; camY = player.y + 0.5; }
     else if (cameraMode === 2) { camX = player.x + Math.sin(player.yaw) * 3.4; camZ = player.z + Math.cos(player.yaw) * 3.4; camY = player.y + 0.3; camYaw = player.yaw + Math.PI; camPitch = -player.pitch * 0.5; }
@@ -1210,11 +1057,11 @@ function loop() {
 
   world.forEach(function(b) {
     if (Math.hypot(b.x - camX, b.z - camZ) > renderDist) return;
-    var colors = BLOCKS[b.type], isTarget = target && target.hit && target.hit.x === b.x && target.hit.y === b.y && target.hit.z === b.z;
-    var isOpenDoor = colors.isDoor && b.open;
-    for (var fi = 0; fi < FACES.length; fi++) {
+    var colors = BLOCKS[b.type], isTarget = target && target.hit && target.hit.x === b.x && target.hit.y === b.y && target.hit.z === b.z; if (!colors) return;       var isOpenDoor = colors.isDoor && b.open;  for 
+ (var fi = 0; fi < FACES.length; fi++) {
       var f = FACES[fi], neighbor = getBlock(b.x + f.dir.x, b.y + f.dir.y, b.z + f.dir.z);
-      if (neighbor && neighbor.type !== 'glass' && !BLOCKS[neighbor.type].isDoor && !isOpenDoor) continue;
+      if (neighbor && neighbor.type !== 'glass' && (!BLOCKS[neighbor.type] || !BLOCKS[neighbor.type].isDoor) && !isOpenDoor) continue;
+
       var cx = b.x + 0.5 + f.dir.x * 0.5 - camX, cy = b.y + 0.5 + f.dir.y * 0.5 - camY, cz = b.z + 0.5 + f.dir.z * 0.5 - camZ;
       if (cx * f.dir.x + cy * f.dir.y + cz * f.dir.z >= 0) continue;
       var pts = [], avgZ = 0, visible = true;
@@ -1224,13 +1071,33 @@ function loop() {
         var p = project(b.x + vert.x, b.y + vert.y, b.z + vz, camX, camY, camZ, camYaw, camPitch);
         if (!p) { visible = false; break; } pts.push(p); avgZ += p.z;
       }
-      if (visible) renderList.push({ pts: pts, z: avgZ / 4, color: colors[f.shade], tex: colors.tex, highlight: isTarget, cracks: isTarget ? crackStage : 0, thinLine: false });
-    }
-  });
+          if (visible) {
+      renderList.push({ pts: pts, z: avgZ / 4, color: colors[f.shade], tex: colors.tex, highlight: isTarget, cracks: isTarget ? crackStage : 0, thinLine: false });
+      if (isTarget) renderList.push({ pts: pts, z: (avgZ / 4) - 0.01, color: 'rgba(255, 255, 160, 0.28)', tex: null, highlight: true, cracks: 0, thinLine: false });
+        }
+ }});
+
+
+
 
   for (var mi = 0; mi < mobs.length; mi++) {
     var m = mobs[mi]; m.timer--; if (m.hurt > 0) m.hurt--;
-    var distToPlayer = Math.hypot(player.x - m.x, player.z - m.z);
+    var distToPlayer = Math.hypot(player.x - m.x, player.z - m.z);     m.onFire = false;
+    if ((m.type === 'zombie' || m.type === 'skeleton') && !m.helmet && (window.currentDimension || 'overworld') === 'overworld' && !getSkyColor(worldTime).night) {
+      var underRoof = false;
+      for (var sy = Math.floor(m.y) + 2; sy <= Math.floor(m.y) + 12; sy++) {
+        if (getBlock(Math.floor(m.x), sy, Math.floor(m.z))) { underRoof = true; break; }
+      }
+      if (!underRoof) {
+        m.onFire = true;
+        m.fireTick = (m.fireTick || 0) + 1;
+        if (m.fireTick >= 45) {
+          m.fireTick = 0; m.hurt = 10; m.hp = (m.hp || 6) - 1;
+          if (m.hp <= 0) { mobs.splice(mi, 1); continue; }
+        }
+      }
+    }
+
     if (m.type === 'zombie' && isPlaying && gameMode === 'survival') {
       m.yaw = Math.atan2(player.x - m.x, player.z - m.z);
       if (distToPlayer < 1.5 && hurtCooldown === 0) { playerHP = Math.max(0, playerHP - 2); hurtCooldown = 45; playSound('hit'); updateSurvUI(); }
