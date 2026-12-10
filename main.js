@@ -383,7 +383,341 @@ function loadWorldById(id) {
   if (data.chest) chestInv = data.chest;
   if (data.spawn) spawnPoint = data.spawn;
   world.clear(); data.blocks.forEach(function(b) { setBlock(b.x, b.y, b.z, b.type, b.open); });
-  document.getElementById('hud-world-name').innerText = worldName; spawnMobs(14); return true;
+  document.getElementById('hud-world-name').innerText = worldName; spawnMobs(14); return true;   } 
+// === 3D МОДУЛЬ v0.8: СКЕЛЕТ И КРИПЕР (THREE.JS) ===
+(function() {
+  if (typeof BLOCKS !== 'undefined') {
+    BLOCKS.bone      = { name: 'Кость',  top: '#f8fafc', side: '#e2e8f0', bottom: '#cbd5e1', solid: false };
+    BLOCKS.arrow     = { name: 'Стрела', top: '#94a3b8', side: '#64748b', bottom: '#475569', solid: false };
+    BLOCKS.gunpowder = { name: 'Порох',  top: '#475569', side: '#334155', bottom: '#1e293b', solid: false };
+  }
+
+  window.hostileMobs = [];
+  window.mobArrows = [];
+
+  function showMobToast(txt) {
+    var el = document.getElementById('toast-msg');
+    if (!el) return;
+    el.innerText = txt;
+    el.classList.remove('hidden');
+    clearTimeout(window._mobToastT);
+    window._mobToastT = setTimeout(function() { el.classList.add('hidden'); }, 1800);
+  }
+
+  function getThreeScene() {
+    if (typeof scene !== 'undefined' && scene && scene.add) return scene;
+    if (window.scene && window.scene.add) return window.scene;
+    return null;
+  }
+
+  function buildMobMesh(type) {
+    if (typeof THREE === 'undefined') return null;
+    var g = new THREE.Group();
+    if (type === 'creeper') {
+      var matBody = new THREE.MeshLambertMaterial({ color: 0x22c55e });
+      var matDark = new THREE.MeshLambertMaterial({ color: 0x090d16 });
+      var body = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.95, 0.35), matBody);
+      body.position.y = 0.85;
+      var head = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.55, 0.55), matBody);
+      head.position.y = 1.6;
+      var leg1 = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.4, 0.25), matBody);
+      leg1.position.set(-0.15, 0.2, 0.12);
+      var leg2 = leg1.clone(); leg2.position.set(0.15, 0.2, 0.12);
+      var leg3 = leg1.clone(); leg3.position.set(-0.15, 0.2, -0.12);
+      var leg4 = leg1.clone(); leg4.position.set(0.15, 0.2, -0.12);
+      var eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.11, 0.05), matDark);
+      eyeL.position.set(-0.13, 1.66, 0.27);
+      var eyeR = eyeL.clone(); eyeR.position.set(0.13, 1.66, 0.27);
+      var mouth = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.16, 0.05), matDark);
+      mouth.position.set(0, 1.48, 0.27);
+      g.add(body, head, leg1, leg2, leg3, leg4, eyeL, eyeR, mouth);
+      g.userData.mats = [matBody];
+    } else {
+      var matBone = new THREE.MeshLambertMaterial({ color: 0xf1f5f9 });
+      var matFace = new THREE.MeshLambertMaterial({ color: 0x0f172a });
+      var matBow  = new THREE.MeshLambertMaterial({ color: 0x92400e });
+      var torso = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.72, 0.24), matBone);
+      torso.position.y = 1.05;
+      var skull = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), matBone);
+      skull.position.y = 1.66;
+      var lLeg = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.7, 0.13), matBone);
+      lLeg.position.set(-0.14, 0.35, 0);
+      var rLeg = lLeg.clone(); rLeg.position.set(0.14, 0.35, 0);
+      var lArm = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.65, 0.12), matBone);
+      lArm.position.set(-0.32, 1.1, 0.18); lArm.rotation.x = -1.1;
+      var rArm = lArm.clone(); rArm.position.set(0.32, 1.1, 0.18);
+      var sEyeL = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.09, 0.05), matFace);
+      sEyeL.position.set(-0.12, 1.68, 0.25);
+      var sEyeR = sEyeL.clone(); sEyeR.position.set(0.12, 1.68, 0.25);
+      var bow = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.75, 0.18), matBow);
+      bow.position.set(0.32, 1.15, 0.45);
+      g.add(torso, skull, lLeg, rLeg, lArm, rArm, sEyeL, sEyeR, bow);
+      g.userData.mats = [matBone];
+    }
+    return g;
+  }
+
+  function clearHostiles() {
+    var sc = getThreeScene();
+    for (var i = 0; i < window.hostileMobs.length; i++) {
+      if (sc && window.hostileMobs[i].mesh) sc.remove(window.hostileMobs[i].mesh);
+    }
+    for (var j = 0; j < window.mobArrows.length; j++) {
+      if (sc && window.mobArrows[j].mesh) sc.remove(window.mobArrows[j].mesh);
+    }
+    window.hostileMobs = [];
+    window.mobArrows = [];
+  }
+
+  function damagePlayer(hpLoss) {
+    if (typeof selectedGameMode !== 'undefined' && selectedGameMode === 'creative') return;
+    if (typeof player !== 'undefined' && typeof player.hp === 'number') {
+      player.hp = Math.max(0, player.hp - hpLoss);
+      var bar = document.getElementById('hp-bar');
+      if (bar) {
+        var hearts = Math.ceil(player.hp / 2);
+        bar.innerText = '♥'.repeat(Math.max(0, hearts)) + '♡'.repeat(Math.max(0, 10 - hearts));
+      }
+      if (player.hp <= 0) {
+        player.hp = 20;
+        player.x = 0.5; player.y = 6; player.z = 0.5;
+        showMobToast('Вы погибли! Возрождение...');
+      }
+    }
+  }
+
+  window.spawnHostileWave = function(radius) {
+    clearHostiles();
+    var sc = getThreeScene();
+    var r = Math.min(16, radius || 12);
+    var types = ['creeper', 'skeleton', 'creeper', 'skeleton'];
+    for (var i = 0; i < types.length; i++) {
+      var ang = (Math.PI * 2 / types.length) * i + 0.5;
+      var dist = 6 + (i % 2) * 3;
+      var mx = Math.round(Math.cos(ang) * Math.min(r - 2, dist)) + 0.5;
+      var mz = Math.round(Math.sin(ang) * Math.min(r - 2, dist)) + 0.5;
+      var my = 3;
+      if (typeof getBlock === 'function') {
+        for (var y = 12; y >= -4; y--) {
+          if (getBlock(Math.floor(mx), y, Math.floor(mz))) { my = y + 1.0; break; }
+        }
+      }
+      var mesh = buildMobMesh(types[i]);
+      if (mesh) {
+        mesh.position.set(mx, my, mz);
+        if (sc) sc.add(mesh);
+      }
+      window.hostileMobs.push({
+        type: types[i], x: mx, y: my, z: mz,
+        hp: types[i] === 'creeper' ? 10 : 8,
+        fuse: 0, shootCd: 50 + i * 20, mesh: mesh
+      });
+    }
+  };
+
+  if (typeof window.spawnMobs === 'function') {
+    var _origSpawn = window.spawnMobs;
+    window.spawnMobs = function(radius) {
+      _origSpawn(radius);
+      window.spawnHostileWave(radius);
+    };
+  }
+
+  function explodeCreeper(m) {
+    var cx = Math.floor(m.x), cy = Math.floor(m.y), cz = Math.floor(m.z);
+    if (typeof setBlock === 'function') {
+      for (var dx = -2; dx <= 2; dx++) {
+        for (var dy = -1; dy <= 2; dy++) {
+          for (var dz = -2; dz <= 2; dz++) {
+            if (dx * dx + dy * dy + dz * dz <= 5) setBlock(cx + dx, cy + dy, cz + dz, null);
+          }
+        }
+      }
+    }
+    if (Math.hypot(player.x - m.x, player.z - m.z) < 3.5) {
+      damagePlayer(6);
+      player.vy = 0.28;
+    }
+    showMobToast('ББУМ! Крипер взорвался!');
+  }
+
+  var brkBtn = document.getElementById('btn-break');
+  if (brkBtn) {
+    brkBtn.addEventListener('touchstart', tryHitHostile, { passive: true });
+    brkBtn.addEventListener('mousedown', tryHitHostile);
+  }
+  function tryHitHostile() {
+    if (typeof player === 'undefined') return;
+    var sc = getThreeScene();
+    var sin = Math.sin(player.yaw), cos = Math.cos(player.yaw);
+    for (var i = window.hostileMobs.length - 1; i >= 0; i--) {
+      var m = window.hostileMobs[i];
+      var vx = m.x - player.x, vz = m.z - player.z;
+      var dist = Math.hypot(vx, vz);
+      if (dist < 3.6 && (vx * sin + vz * cos) / (dist || 1) > 0.6) {
+        m.hp -= 4;
+        m.x += sin * 0.8; m.z += cos * 0.8;
+        if (m.hp <= 0) {
+          var drop = m.type === 'creeper' ? 'gunpowder' : 'bone';
+          if (typeof inv !== 'undefined') inv[drop] = (inv[drop] || 0) + 1;
+          if (sc && m.mesh) sc.remove(m.mesh);
+          showMobToast(m.type === 'creeper' ? 'Крипер побеждён! +Порох' : 'Скелет побеждён! +Кость');
+          window.hostileMobs.splice(i, 1);
+        } else {
+          showMobToast((m.type === 'creeper' ? 'Крипер' : 'Скелет') + ' HP: ' + m.hp);
+        }
+        break;
+      }
+    }
+  }
+
+  setInterval(function() {
+    if (typeof player === 'undefined' || !window.hostileMobs) return;
+    var hud = document.getElementById('hud');
+    if (hud && hud.classList.contains('hidden')) return;
+    var sc = getThreeScene();
+
+    if (window.hostileMobs.length === 0 && typeof world !== 'undefined' && world.size > 0) {
+      window.spawnHostileWave(12);
+    }
+
+    for (var i = window.hostileMobs.length - 1; i >= 0; i--) {
+      var m = window.hostileMobs[i];
+      var dx = player.x - m.x, dz = player.z - m.z;
+      var dist = Math.hypot(dx, dz) || 0.01;
+
+      if (typeof getBlock === 'function') {
+        var bx = Math.floor(m.x), bz = Math.floor(m.z);
+        if (!getBlock(bx, Math.floor(m.y - 0.15), bz) && m.y > -10) m.y -= 0.25;
+        if (getBlock(bx, Math.floor(m.y + 0.15), bz)) m.y += 1.0;
+      }
+
+      if (m.type === 'creeper') {
+        if (dist > 2.1 && dist < 16) {
+          m.x += (dx / dist) * 0.065;
+          m.z += (dz / dist) * 0.065;
+          m.fuse = Math.max(0, m.fuse - 1);
+        } else if (dist <= 2.3) {
+          m.fuse++;
+          if (m.fuse === 1) showMobToast('С-с-с... Крипер шипит!');
+          if (m.fuse >= 28) {
+            explodeCreeper(m);
+            if (sc && m.mesh) sc.remove(m.mesh);
+            window.hostileMobs.splice(i, 1);
+            continue;
+          }
+        }
+        if (m.mesh && m.mesh.userData.mats) {
+          var flash = (m.fuse > 0 && Math.floor(m.fuse / 3) % 2 === 0);
+          m.mesh.userData.mats[0].color.setHex(flash ? 0xffffff : 0x22c55e);
+        }
+      } else {
+        if (dist > 7.5 && dist < 18) { m.x += (dx / dist) * 0.055; m.z += (dz / dist) * 0.055; }
+        else if (dist < 4.5) { m.x -= (dx / dist) * 0.05; m.z -= (dz / dist) * 0.05; }
+        if (dist < 14 && --m.shootCd <= 0) {
+          m.shootCd = 55;
+          var aMesh = null;
+          if (typeof THREE !== 'undefined' && sc) {
+            aMesh = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.55), new THREE.MeshBasicMaterial({ color: 0xf8fafc }));
+            aMesh.position.set(m.x, m.y + 1.25, m.z);
+            aMesh.rotation.y = Math.atan2(dx, dz);
+            sc.add(aMesh);
+          }
+          window.mobArrows.push({
+            x: m.x, y: m.y + 1.25, z: m.z,
+            vx: (dx / dist) * 0.35, vy: ((player.y + 1.0 - (m.y + 1.25)) / dist) * 0.35, vz: (dz / dist) * 0.35,
+            life: 45, mesh: aMesh
+});
+}
+}
+if (m.mesh) {
+m.mesh.position.set(m.x, m.y, m.z);
+m.mesh.rotation.y = Math.atan2(dx, dz);
+}
+}
+for (var j = window.mobArrows.length - 1; j >= 0; j--) {
+var a = window.mobArrows[j];
+a.x += a.vx; a.y += a.vy; a.z += a.vz; a.life--;
+if (a.mesh) a.mesh.position.set(a.x, a.y, a.z);
+if (Math.hypot(a.x - player.x, a.z - player.z) < 0.65 && Math.abs(a.y - (player.y + 1)) < 1.1) {
+damagePlayer(2);
+showMobToast('В вас попала стрела Скелета!');
+if (sc && a.mesh) sc.remove(a.mesh);
+window.mobArrows.splice(j, 1);
+} else if (a.life <= 0) {
+if (sc && a.mesh) sc.remove(a.mesh);
+window.mobArrows.splice(j, 1);
+}
+}
+}, 50);
+})();
+ function drawHostileOverlay() { return;
+var cvs = null
+    var hud = doc.getElementById('hud');
+    if (!cvs || !hud || h .classList.contains('hidden') || typeof player === 'undefined') return;
+    var c = cvs.getContext('2d');
+    if (!c) return;
+    var W = cvs.width, H = cvs.height;
+    var cy = Math.cos(-player.yaw), sy = Math.sin(-player.yaw);
+    var cp = Math.cos(-player.pitch), sp = Math.sin(-player.pitch);
+    var fov = Math.min(W, H) * 0.85;
+
+    function proj(wx, wy, wz) {
+      var rx = wx - player.x, ry = wy - (player.y + 1.5), rz = wz - player.z;
+      var x1 = rx * cy - rz * sy, z1 = rx * sy + rz * cy;
+      var y2 = ry * cp - z1 * sp, z2 = ry * sp + z1 * cp;
+      if (z2 <= 0.2) return null;
+      return { x: W / 2 + (x1 / z2) * fov, y: H / 2 - (y2 / z2) * fov, z: z2 };
+    }   
+
+    for (var i = 0; i < window.hostileMobs.length; i++) {
+      var m = window.hostileMobs[i];
+      var pFoot = proj(m.x, m.y, m.z);
+      var pHead = proj(m.x, m.y + 1.8, m.z);
+      if (!pFoot || !pHead || pFoot.z > 24) continue;
+      var hPx = Math.abs(pFoot.y - pHead.y);
+      var wPx = hPx * 0.42;
+      var cx = pFoot.x, topY = pHead.y;
+
+      if (m.type === 'creeper') {
+        var flash = (m.fuse > 0 && Math.floor(m.fuse / 3) % 2 === 0);
+        c.fillStyle = flash ? '#ffffff' : '#22c55e';
+        c.fillRect(cx - wPx * 0.45, topY + hPx * 0.28, wPx * 0.9, hPx * 0.52);
+        c.fillRect(cx - wPx * 0.55, topY + hPx * 0.8, wPx * 0.4, hPx * 0.2);
+        c.fillRect(cx + wPx * 0.15, topY + hPx * 0.8, wPx * 0.4, hPx * 0.2);
+        c.fillStyle = flash ? '#fef08a' : '#16a34a';
+        c.fillRect(cx - wPx * 0.55, topY, wPx * 1.1, hPx * 0.3);
+        c.fillStyle = '#090d16';
+        c.fillRect(cx - wPx * 0.32, topY + hPx * 0.08, wPx * 0.18, hPx * 0.07);
+        c.fillRect(cx + wPx * 0.14, topY + hPx * 0.08, wPx * 0.18, hPx * 0.07);
+        c.fillRect(cx - wPx * 0.14, topY + hPx * 0.17, wPx * 0.28, hPx * 0.09);
+      } else {
+        c.fillStyle = '#e2e8f0';
+        c.fillRect(cx - wPx * 0.35, topY + hPx * 0.28, wPx * 0.7, hPx * 0.45);
+        c.fillRect(cx - wPx * 0.32, topY + hPx * 0.73, wPx * 0.18, hPx * 0.27);
+        c.fillRect(cx + wPx * 0.14, topY + hPx * 0.73, wPx * 0.18, hPx * 0.27);
+        c.fillRect(cx - wPx * 0.55, topY + hPx * 0.3, wPx * 0.16, hPx * 0.4);
+        c.fillRect(cx + wPx * 0.39, topY + hPx * 0.3, wPx * 0.16, hPx * 0.4);
+        c.fillStyle = '#f8fafc';
+        c.fillRect(cx - wPx * 0.5, topY, wPx, hPx * 0.28);
+        c.fillStyle = '#0f172a';
+        c.fillRect(cx - wPx * 0.3, topY + hPx * 0.1, wPx * 0.2, hPx * 0.06);
+        c.fillRect(cx + wPx * 0.1, topY + hPx * 0.1, wPx * 0.2, hPx * 0.06);
+        c.strokeStyle = '#92400e';
+        c.lineWidth = Math.max(2, wPx * 0.08);
+        c.beginPath();
+        c.arc(cx + wPx * 0.55, topY + hPx * 0.48, hPx * 0.22, -1.2, 1.2);
+        c.stroke();
+      }
+    }
+
+    c.fillStyle = '#f8fafc';
+
+for (var j = 0; j < window.mobArrows.length; j++) {
+var ar = window.mobArrows[j];
+var pa = proj(ar.x, ar.y, ar.z);
+if (pa) c.fillRect(pa.x - 4, pa.y - 2, 8, 4);
+}
 }
 
 function startContinue() {
@@ -1008,4 +1342,4 @@ if (hitMob.hp <= 0) { mobs.splice(mobs.indexOf(hitMob), 1); invCounts.apple = (i
 }
 }
 });
-loop();
+loop(); 
